@@ -59,18 +59,21 @@ fieldset.radio legend{font-weight:500;margin-bottom:8px;padding:0}
     <p>כמה דקות של מילוי, ואני חוזרת אלייך.</p>
   </div>
   <div>
-    <form id="apply" novalidate method="POST" action="https://formsubmit.co/matantul09@gmail.com" enctype="multipart/form-data">
-      <input type="hidden" name="_subject" value="מועמדת חדשה למשרת אשת מכירות">
-      <input type="hidden" name="_template" value="table">
-      <input type="text" name="_honey" style="display:none" tabindex="-1" autocomplete="off">
+    <form id="apply" novalidate>
+      <input type="text" id="hp" style="display:none" tabindex="-1" autocomplete="off" aria-hidden="true">
       <div id="fields"></div>
       <div>
         <label for="cv">קורות חיים <span class="opt">(לא חובה, יתרון)</span></label>
-        <input id="cv" name="קורות חיים" type="file" accept=".pdf,.doc,.docx,image/*">
+        <input id="cv" type="file" accept=".pdf,.doc,.docx,image/*">
         <p class="err" id="cv-err" role="alert"></p>
       </div>
+      <p class="err" id="send-err" role="alert"></p>
       <button id="send" type="submit">שליחה</button>
     </form>
+    <div id="done" class="done" hidden>
+      <h2>תודה! קיבלתי את הפרטים שלך</h2>
+      <p>אעבור על התשובות ואחזור אלייך בהקדם.</p>
+    </div>
   </div>
 </main>
 
@@ -132,19 +135,60 @@ fieldset.radio legend{font-weight:500;margin-bottom:8px;padding:0}
     const f = fields.find(x => x.id === e.target.id);
     if (f) check(f);
   });
-  form.addEventListener('submit', e => {
+  const SB = 'https://hvoczajlkkuhwyixgnce.supabase.co';
+  const KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imh2b2N6YWpsa2t1aHd5aXhnbmNlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTgwNDQ4NzAsImV4cCI6MjExMzYyMDg3MH0.-uPcD11NdWptL_QZgxqrbotGm-QV-OZ8V-od9Y_Fm04';
+  const auth = { apikey: KEY, Authorization: 'Bearer ' + KEY };
+  const withTimeout = (p, ms) => Promise.race([p, new Promise((_, r) => setTimeout(() => r(new Error('timeout')), ms))]);
+
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
     const bad = fields.filter(f => !check(f));
     const cv = document.getElementById('cv').files[0];
     const cvErr = document.getElementById('cv-err');
     cvErr.textContent = cv && cv.size > 9.5 * 1024 * 1024 ? 'הקובץ גדול מדי, עד 9 מגה' : '';
     if (bad.length || cvErr.textContent) {
-      e.preventDefault();
       document.getElementById(bad.length ? bad[0].id : 'cv').focus();
       return;
     }
+    if (document.getElementById('hp').value) return;
     const btn = document.getElementById('send');
+    const sendErr = document.getElementById('send-err');
+    sendErr.textContent = '';
     btn.disabled = true;
     btn.textContent = 'שולחת…';
+    const val = id => document.getElementById(id).value.trim();
+    try {
+      let cvPath = null;
+      if (cv) {
+        const ext = (cv.name.split('.').pop() || 'file').replace(/[^a-z0-9]/gi, '').slice(0, 5).toLowerCase();
+        cvPath = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${ext}`;
+        const up = await withTimeout(fetch(`${SB}/storage/v1/object/job-cvs/${cvPath}`, {
+          method: 'POST', headers: { ...auth, 'Content-Type': cv.type || 'application/octet-stream' }, body: cv
+        }), 60000);
+        if (!up.ok) throw new Error('upload ' + up.status);
+      }
+      const answers = {};
+      fields.filter(f => f.id.startsWith('q')).forEach(f => { answers[f.label] = val(f.id); });
+      const row = {
+        full_name: val('name'),
+        phone: val('phone'),
+        age: Number(val('age')),
+        self_employed_ok: document.querySelector('input[type=radio]:checked').value,
+        answers,
+        cv_path: cvPath
+      };
+      const res = await withTimeout(fetch(`${SB}/rest/v1/job_applications`, {
+        method: 'POST', headers: { ...auth, 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify(row)
+      }), 30000);
+      if (!res.ok) throw new Error('insert ' + res.status);
+      form.hidden = true;
+      document.getElementById('done').hidden = false;
+      document.getElementById('done').scrollIntoView({ block: 'center' });
+    } catch (err) {
+      sendErr.textContent = 'השליחה לא הצליחה. בדקי את החיבור לאינטרנט ונסי שוב.';
+      btn.disabled = false;
+      btn.textContent = 'שליחה';
+    }
   });
 }
 </script>
